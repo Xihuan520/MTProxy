@@ -149,7 +149,9 @@ stage_docs() {
 说明见 MIRROR.md；同步脚本 mirror/sync-mtproxy-mirror.sh 幂等可重跑。"
     git push origin master
   fi
-  git --git-dir="$GITDIR" update-ref refs/heads/master "$(git rev-parse HEAD)"
+  # 把文档提交回灌到裸仓库（快进拉取，失败则仅存到 refs/remotes/origin/master）
+  git --git-dir="$GITDIR" fetch -q origin "refs/heads/master:refs/heads/master" \
+    || git --git-dir="$GITDIR" fetch -q origin "refs/heads/master:refs/remotes/origin/master"
 }
 
 stage_archive() {
