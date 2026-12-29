@@ -51,8 +51,8 @@ stage_fetch() {
   git remote set-url upstream "https://github.com/$UPSTREAM_REPO.git"
   git remote set-url origin "$ORIGIN_URL"
   # 只增不减：不使用 --prune，避免丢弃上游已删除但仍需归档的引用
-  git fetch upstream '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' '+refs/pull/*:refs/pull/*'
-  git fetch upstream 'refs/heads/*:refs/remotes/upstream/*' || true
+  git fetch upstream '+refs/tags/*:refs/tags/*' '+refs/pull/*:refs/pull/*' '+refs/heads/*:refs/remotes/upstream/*'
+  git fetch origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*' 2>/dev/null || true
   echo "refs: heads=$(git for-each-ref refs/heads | wc -l) tags=$(git for-each-ref refs/tags | wc -l) pull=$(git for-each-ref refs/pull | wc -l)"
 }
 
@@ -63,7 +63,11 @@ stage_push() {
     gh repo create "$OWNER/$REPO" --public \
       --description "MTProxy 开源完整镜像：源自 TelegramMessenger/MTProxy，保留全部分支、标签、PR 引用与完整提交历史（GPLv2/LGPLv2，署名与许可原样保留）"
   # 不加 --force：只做快进推送，绝不改写/删除已归档历史
-  git push origin 'refs/heads/*:refs/heads/*' 'refs/tags/*:refs/tags/*'
+  git push origin 'refs/tags/*:refs/tags/*'
+  for b in $(git for-each-ref --format='%(refname:lstrip=3)' refs/remotes/upstream); do
+    [ "$b" = "master" ] && continue
+    git push origin "refs/remotes/upstream/$b:refs/heads/$b"
+  done
   local refspecs
   refspecs=$(git for-each-ref --format='%(refname)' refs/pull | awk -F/ '{n=$3; if($4=="head") printf "%s:refs/heads/pr/%s ", $0, n; else printf "%s:refs/heads/pr/%s-merge ", $0, n}')
   [ -n "$refspecs" ] && git push origin $refspecs
@@ -115,9 +119,19 @@ stage_docs() {
   else
     git remote add origin "$ORIGIN_URL"
   fi
-  git fetch origin >/dev/null 2>&1 || true
-  git checkout -q master
-  git reset --hard -q origin/master 2>/dev/null || true
+  git remote get-url upstream >/dev/null 2>&1 || git remote add upstream "https://github.com/$UPSTREAM_REPO.git"
+  git remote set-url upstream "https://github.com/$UPSTREAM_REPO.git"
+  git fetch origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*'
+  git fetch upstream '+refs/heads/*:refs/remotes/upstream/*' '+refs/tags/*:refs/tags/*'
+  if git rev-parse --verify refs/remotes/origin/master >/dev/null 2>&1; then
+    git checkout -q master
+    git reset --hard -q refs/remotes/origin/master
+    # 上游 master 前进时合并进来（只增不减，文档提交始终在最上面）
+    git -c user.name="Xihuan520" -c user.email="624015796@qq.com" \
+      merge --no-edit refs/remotes/upstream/master >/dev/null 2>&1 || true
+  else
+    git checkout -q -B master refs/remotes/upstream/master
+  fi
   mkdir -p mirror
   cp -f "$SCRIPT_DIR/sync-mtproxy-mirror.sh" mirror/sync-mtproxy-mirror.sh
   chmod +x mirror/sync-mtproxy-mirror.sh
@@ -135,6 +149,7 @@ stage_docs() {
 说明见 MIRROR.md；同步脚本 mirror/sync-mtproxy-mirror.sh 幂等可重跑。"
     git push origin master
   fi
+  git --git-dir="$GITDIR" update-ref refs/heads/master "$(git rev-parse HEAD)"
 }
 
 stage_archive() {
@@ -157,8 +172,11 @@ stage_archive() {
   # 6) 运行所需官方文件（来自 core.telegram.org，非私人凭证）
   curl -fsSL https://core.telegram.org/getProxySecret -o "$DIST/proxy-secret" || true
   curl -fsSL https://core.telegram.org/getProxyConfig -o "$DIST/proxy-multi.conf" || true
-  # 7) 校验
-  ( cd "$DIST" && sha256sum ./* > SHA256SUMS.txt )
+  # 7) 说明文档（与仓库内一致）
+  cp -f "$SCRIPT_DIR/MIRROR.md" "$DIST/MIRROR-$STAMP.md"
+  cp -f "$SCRIPT_DIR/RELEASE-NOTES.md" "$DIST/RELEASE-NOTES-$STAMP.md"
+  # 8) 校验（不含 SHA256SUMS.txt 自身，历史校验文件保留不动）
+  ( cd "$DIST" && sha256sum ./* 2>/dev/null | grep -v ' SHA256SUMS' > SHA256SUMS-new.txt && cat SHA256SUMS-new.txt > SHA256SUMS.txt && rm -f SHA256SUMS-new.txt )
   ls -lh "$DIST"
 }
 
@@ -167,7 +185,7 @@ stage_release() {
   cd "$DIST"
   local tag="v1"
   if ! gh release view "$tag" --repo "$OWNER/$REPO" >/dev/null 2>&1; then
-    gh release create "$tag" --repo "$OWNER/$REPO" --verify-tag \
+    gh release create "$tag" --repo "$OWNER/$REPO" \
       --title "MTProxy v1 · 完整离线镜像与自编译产物（$STAMP）" \
       --notes-file "$SCRIPT_DIR/RELEASE-NOTES.md"
   else
@@ -178,12 +196,16 @@ stage_release() {
 
 stage_verify() {
   log "verify: 校验镜像完整性（引用数、提交数、文件哈希、Release 资产）"
-  cd "$WORK"
-  echo "上游 heads: $(git --git-dir="$GITDIR" for-each-ref refs/heads | wc -l) / 远端 heads: $(git ls-remote --heads origin | wc -l)"
-  echo "上游 tags : $(git --git-dir="$GITDIR" for-each-ref refs/tags | wc -l) / 远端 tags : $(git ls-remote --tags origin | wc -l)"
-  echo "上游 pull : $(git --git-dir="$GITDIR" for-each-ref refs/pull | wc -l) / 远端 pr/* : $(git ls-remote --heads origin 'pr/*' | wc -l)"
-  echo "提交数    : $(git --git-dir="$GITDIR" rev-list --count master)"
-  echo "远端 master: $(git ls-remote origin refs/heads/master | cut -f1)"
+  local g="git --git-dir=$GITDIR"
+  echo "上游 heads: $($g for-each-ref refs/heads | wc -l) / 远端 heads: $($g ls-remote origin | grep -c 'refs/heads/')"
+  echo "上游 tags : $($g for-each-ref refs/tags | wc -l) / 远端 tags : $($g ls-remote --tags origin | grep -cv '\\^{}')"
+  echo "上游 pull : $($g for-each-ref refs/pull | wc -l) / 远端 pr/* : $($g ls-remote origin 'refs/heads/pr/*' | wc -l)"
+  echo "提交数    : $($g rev-list --count master)"
+  echo "上游 master: $($g rev-parse refs/remotes/upstream/master) / 远端 master: $($g ls-remote origin refs/heads/master | cut -f1)"
+  $g merge-base --is-ancestor refs/remotes/upstream/master refs/heads/master \
+    && echo "完整性    : 上游 master 是本地 master 的祖先（历史未被改写，仅叠加文档提交）" \
+    || echo "完整性    : 警告，本地 master 未包含上游最新提交"
+  echo "上游 v1    : $($g rev-parse v1) / 远端 v1    : $($g ls-remote origin refs/tags/v1 | cut -f1)"
   echo "仓库文件数: $(gh api "repos/$OWNER/$REPO/git/trees/master?recursive=1" --jq '[.tree[]|select(.type=="blob")]|length')"
   gh release view v1 --repo "$OWNER/$REPO" --json tagName,assets --jq '"资产: "+([.assets[]|.name+"("+(.size|tostring)+"B)"]|join(", "))'
 }

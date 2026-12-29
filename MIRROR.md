@@ -19,7 +19,7 @@
 | Release 附件 | `v1` 发布无任何附件（API 校验 `assets` 长度为 0） | 本仓库 Release 补齐：离线归档、bundle、元数据、源码快照、自编译二进制、校验文件 |
 | 子模块 | 无 `.gitmodules` | 无需处理 |
 
-> 说明：`master` 顶端多出的 1 个提交只新增 `MIRROR.md` 与 `mirror/sync-mtproxy-mirror.sh` 两个文件，**不删除、不改写任何上游文件**；需要与上游严格一致的代码请使用标签 `v1` 或 `git checkout f9158e3`。
+> 说明：`master` 顶端叠加的提交只新增 `MIRROR.md`、`mirror/sync-mtproxy-mirror.sh`、`mirror/fetch-required-files.sh` 三个文件，**不删除、不改写任何上游文件**；上游 `master` 始终是本地 `master` 的祖先（脚本每次同步都先合并上游再叠加文档）。需要与上游严格一致的代码请使用标签 `v1`（`f9158e3`）或 `git checkout 96cfd2f`。
 
 ## 目录结构
 
