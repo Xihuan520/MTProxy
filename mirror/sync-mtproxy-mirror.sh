@@ -178,7 +178,7 @@ stage_archive() {
   cp -f "$SCRIPT_DIR/MIRROR.md" "$DIST/MIRROR-$STAMP.md"
   cp -f "$SCRIPT_DIR/RELEASE-NOTES.md" "$DIST/RELEASE-NOTES-$STAMP.md"
   # 8) 校验（不含 SHA256SUMS.txt 自身，历史校验文件保留不动）
-  ( cd "$DIST" && sha256sum ./* 2>/dev/null | grep -v ' SHA256SUMS' > SHA256SUMS-new.txt && cat SHA256SUMS-new.txt > SHA256SUMS.txt && rm -f SHA256SUMS-new.txt )
+  ( cd "$DIST" && find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' -printf '%f\n' | sort | xargs -r sha256sum > SHA256SUMS.txt )
   ls -lh "$DIST"
 }
 
@@ -191,7 +191,10 @@ stage_release() {
       --title "MTProxy v1 · 完整离线镜像与自编译产物（$STAMP）" \
       --notes-file "$SCRIPT_DIR/RELEASE-NOTES.md"
   else
-    gh release edit "$tag" --repo "$OWNER/$REPO" --notes-file "$SCRIPT_DIR/RELEASE-NOTES.md"
+    # gh 2.4.0 没有 release edit，直接用 REST API 更新正文（按 release id，最稳）
+    local rid
+    rid=$(gh api "repos/$OWNER/$REPO/releases/tags/$tag" --jq .id)
+    gh api -X PATCH "repos/$OWNER/$REPO/releases/$rid" -f body="$(cat "$SCRIPT_DIR/RELEASE-NOTES.md")" > /dev/null
   fi
   gh release upload "$tag" --repo "$OWNER/$REPO" --clobber ./*
 }
