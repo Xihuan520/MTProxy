@@ -24,8 +24,9 @@
 ## 目录结构
 
 ```
-MIRROR.md                      本说明
-mirror/sync-mtproxy-mirror.sh  幂等同步脚本（fetch / push / meta / docs / archive / release / verify）
+MIRROR.md                         本说明
+mirror/sync-mtproxy-mirror.sh     幂等同步脚本（fetch / push / meta / docs / archive / release / verify）
+mirror/fetch-required-files.sh    在可直连 Telegram 的机器上拉取 proxy-secret / proxy-multi.conf
 （其余为上游原始文件，未改动）
 ```
 
@@ -71,6 +72,14 @@ head -c 16 /dev/urandom | xxd -ps     # 生成自己的连接密钥
 ```
 
 本次在 Ubuntu 22.04 / gcc 11.4 / OpenSSL 3.0.2 / zlib 1.2.11 环境下 `make` 一次通过，产物 `mtproto-proxy` 已验证可运行（`-h` 正常输出 `mtproxy-0.02` 与提交号 `96cfd2f`）。
+
+## 运行期文件为什么没放进仓库
+
+`proxy-secret` 与 `proxy-multi.conf` 属于 Telegram 服务端的运行期配置，官方要求随用随取、建议每日更新，固化在仓库里会过期失效。本镜像的两个网络环境（云主机国内出口、本机 Windows）都访问不到 `core.telegram.org`（云主机 503、本机超时），抓取记录见 Release 内 `MTProxy-meta-*.tar.gz` 的 `meta/RUNTIME-FILES-STATUS.txt`。部署时请在可直连网络执行：
+
+```bash
+./mirror/fetch-required-files.sh .
+```
 
 ## 合规提示
 

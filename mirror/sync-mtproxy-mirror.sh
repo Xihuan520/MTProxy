@@ -121,8 +121,10 @@ stage_docs() {
   mkdir -p mirror
   cp -f "$SCRIPT_DIR/sync-mtproxy-mirror.sh" mirror/sync-mtproxy-mirror.sh
   chmod +x mirror/sync-mtproxy-mirror.sh
+  cp -f "$SCRIPT_DIR/fetch-required-files.sh" mirror/fetch-required-files.sh
+  chmod +x mirror/fetch-required-files.sh
   cp -f "$SCRIPT_DIR/MIRROR.md" MIRROR.md
-  git add MIRROR.md mirror/sync-mtproxy-mirror.sh
+  git add MIRROR.md mirror/sync-mtproxy-mirror.sh mirror/fetch-required-files.sh
   if git diff --cached --quiet; then
     echo "文档已是最新，无需提交"
   else
